@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router({ mergeParams: true });
 
 const reviewsController = require("../controllers/review");
-const { isLoggedIn, isReviewAuthor } =require('../middleware');
+const { isLoggedIn, isReviewAuthor, validateReview } = require('../middleware');
 const wrapAsync = require("../utils/wrapAsync");
 
 
@@ -12,6 +12,7 @@ const wrapAsync = require("../utils/wrapAsync");
 router.post(
     "/",
     isLoggedIn,
+    validateReview,
     wrapAsync(reviewsController.add)
 );
 

@@ -1,148 +1,183 @@
 require("dotenv").config();
 
-const express    = require("express");
-const app        = express();
-const mongoose   = require("mongoose");
-const path       = require("path");
+const express = require("express");
+const mongoose = require("mongoose");
+const path = require("path");
 const methodOverride = require("method-override");
-const ejsMate    = require("ejs-mate");
-const session    = require("express-session");
-const flash      = require("connect-flash");
-const passport   = require("passport");
+const ejsMate = require("ejs-mate");
+const session = require("express-session");
+const { MongoStore } = require("connect-mongo");
+const flash = require("connect-flash");
+const passport = require("passport");
 
-const ExpressError  = require("./utils/ExpressError");
+const ExpressError = require("./utils/ExpressError");
+const paymentController = require("./controllers/payment");
+const reviewRoutes = require("./router/review");
+const listingRoutes = require("./router/listing");
+const userRoutes = require("./router/user");
+const chatRoutes = require("./router/chat");
+const paymentRoutes = require("./router/payment");
+const menuRoutes = require("./router/menu");
+const bookingRoutes = require("./router/booking");
 
-const reviewRoutes   = require("./router/review");
-const listingRoutes  = require("./router/listing");
-const userRoutes     = require("./router/user");
-const chatRoutes     = require("./router/chat");
-const paymentRoutes  = require("./router/payment");
-const menuRoutes     = require("./router/menu");
-const bookingRoutes  = require("./router/booking");
+const MONGOURL = process.env.MONGOURL;
+if (!MONGOURL) {
+    throw new Error("MONGOURL is required");
+}
+if (!process.env.SESSION_SECRET) {
+    throw new Error("SESSION_SECRET is required");
+}
 
-// ─────────────────────────────────────────────────────────
-//  VIEW ENGINE
-// ─────────────────────────────────────────────────────────
+let dbConnection;
+function connectDatabase() {
+    if (!dbConnection) {
+        dbConnection = mongoose.connect(MONGOURL, {
+            maxPoolSize: 5,
+            serverSelectionTimeoutMS: 15000
+        }).catch(error => {
+            dbConnection = null;
+            throw error;
+        });
+    }
+    return dbConnection;
+}
+
+const app = express();
+app.set("trust proxy", 1);
 app.set("views", path.join(__dirname, "views"));
 app.set("view engine", "ejs");
 app.engine("ejs", ejsMate);
 
-// ─────────────────────────────────────────────────────────
-//  BODY / STATIC MIDDLEWARE
-// ─────────────────────────────────────────────────────────
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
-app.use(methodOverride("_method"));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
+app.use(methodOverride("_method"));
 
-// ─────────────────────────────────────────────────────────
-//  SESSION
-// ─────────────────────────────────────────────────────────
+app.post(
+    "/payment/webhook",
+    express.raw({ type: "application/json", limit: "1mb" }),
+    paymentController.webhook
+);
+app.use(express.json({ limit: "1mb" }));
+
 const isProduction = process.env.NODE_ENV === "production";
-
-// trust proxy only matters (and is only safe) behind a real reverse proxy in production
-if (isProduction) {
-  app.set("trust proxy", 1);
-}
-
-if (!process.env.SESSION_SECRET) {
-  throw new Error("SESSION_SECRET is missing");
-}
-
-const sessionConfig = {
-  name: "stay-scape-session",
-  secret: process.env.SESSION_SECRET,
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    secure: isProduction,                       // only require HTTPS in production
-    sameSite: isProduction ? "none" : "lax",     // "none" needs secure:true, breaks on local http
-    maxAge: 1000 * 60 * 60 * 24 * 7
-  }
-};
-
-if (isProduction) {
-  sessionConfig.proxy = true;
-}
-
-app.use(session(sessionConfig));
+let sessionStore;
+let sessionMiddleware;
+app.use((req, res, next) => {
+    if (!sessionMiddleware) {
+        if (mongoose.connection.readyState !== 1) {
+            return next(new Error("Database connection is unavailable."));
+        }
+        sessionStore = MongoStore.create({
+            client: mongoose.connection.getClient(),
+            collectionName: "sessions",
+            ttl: 60 * 60 * 24 * 7,
+            touchAfter: 24 * 60 * 60
+        });
+        sessionMiddleware = session({
+            name: "stay-scape-session",
+            secret: process.env.SESSION_SECRET,
+            store: sessionStore,
+            resave: false,
+            saveUninitialized: false,
+            cookie: {
+                httpOnly: true,
+                secure: isProduction,
+                sameSite: "lax",
+                maxAge: 1000 * 60 * 60 * 24 * 7
+            }
+        });
+    }
+    return sessionMiddleware(req, res, next);
+});
 app.use(flash());
-
-// ─────────────────────────────────────────────────────────
-//  PASSPORT — must come AFTER session
-// ─────────────────────────────────────────────────────────
 app.use(passport.initialize());
 app.use(passport.session());
 
-require('./config/passport');
+require("./config/passport");
 
-// ─────────────────────────────────────────────────────────
-//  LOCALS
-// ─────────────────────────────────────────────────────────
 app.use((req, res, next) => {
-    res.locals.success  = req.flash("success");
-    res.locals.error    = req.flash("error");
-    res.locals.currUser = req.user;
-    return next();
+    res.locals.success = req.flash("success");
+    res.locals.error = req.flash("error");
+    res.locals.currUser = req.user ? {
+        _id: req.user._id,
+        username: req.user.username,
+        email: req.user.email,
+        fullName: req.user.fullName,
+        phone: req.user.phone,
+        bio: req.user.bio,
+        wishlist: req.user.wishlist,
+        createdAt: req.user.createdAt
+    } : null;
+    res.locals.googleAuthEnabled = Boolean(
+        process.env.GOOGLE_CLIENT_ID &&
+        process.env.GOOGLE_CLIENT_SECRET &&
+        (process.env.GOOGLE_CALLBACK_URL || process.env.BASE_URL)
+    );
+    next();
 });
 
-// ─────────────────────────────────────────────────────────
-//  DATABASE
-// ─────────────────────────────────────────────────────────
-const MONGOURL = process.env.MONGOURL;
-
-if (!MONGOURL) {
-    console.error("❌  MONGOURL is not defined in .env — server cannot start.");
-    process.exit(1);
-}
-
-mongoose
-    .connect(MONGOURL)
-    .then(() => console.log("✅  MongoDB connected"))
-    .catch(err => {
-        console.error("❌  MongoDB connection error:", err.message);
-        process.exit(1);
+app.get("/health", (req, res) => {
+    const healthy = mongoose.connection.readyState === 1;
+    return res.status(healthy ? 200 : 503).json({
+        status: healthy ? "ok" : "unavailable",
+        database: healthy ? "connected" : "disconnected"
     });
+});
 
-// ─────────────────────────────────────────────────────────
-//  ROUTES
-// ─────────────────────────────────────────────────────────
 app.get("/", (req, res) => res.redirect("/listings"));
-
-app.use("/listings",             listingRoutes);
+app.use("/listings", listingRoutes);
 app.use("/listings/:id/reviews", reviewRoutes);
-app.use("/bookings",             bookingRoutes);
-app.use("/",                     userRoutes);
-app.use("/chat",                 chatRoutes);
-app.use("/payment",              paymentRoutes);
-app.use("/menu",                 menuRoutes);
+app.use("/bookings", bookingRoutes);
+app.use("/", userRoutes);
+app.use("/chat", chatRoutes);
+app.use("/payment", paymentRoutes);
+app.use("/menu", menuRoutes);
 
-// ─────────────────────────────────────────────────────────
-//  404
-// ─────────────────────────────────────────────────────────
 app.use((req, res, next) => {
     next(new ExpressError("Page not found", 404));
 });
 
-// ─────────────────────────────────────────────────────────
-//  GLOBAL ERROR HANDLER
-// ─────────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
-    const statusCode = err.statusCode || 500;
-    const message    = err.message    || "Something went wrong!";
-
-    if (process.env.NODE_ENV !== "production") {
-        console.error(err.stack);
+    const statusCode = err.statusCode ||
+        (err.name === "CastError" ? 404 : err.name === "MulterError" ? 400 : 500);
+    if (statusCode >= 500) {
+        console.error(err);
     }
-
+    const message = statusCode >= 500 && isProduction
+        ? "Something went wrong. Please try again later."
+        : (err.message || "Something went wrong!");
     return res.status(statusCode).render("listings/error.ejs", { message });
 });
 
-// ─────────────────────────────────────────────────────────
-//  SERVER
-// ─────────────────────────────────────────────────────────
-const PORT = process.env.PORT;
-app.listen(PORT, () => {
-    console.log(`🚀  Server running on port ${PORT}`);
-});
+async function startServer() {
+    await connectDatabase();
+    const port = Number(process.env.PORT) || 8080;
+    return new Promise((resolve, reject) => {
+        const server = app.listen(port, "0.0.0.0", () => {
+            console.log(`StayScape listening on 0.0.0.0:${port}`);
+            resolve(server);
+        });
+        server.once("error", reject);
+    });
+}
+
+if (require.main === module) {
+    startServer().then(server => {
+        const shutdown = () => {
+            server.close(async () => {
+                if (sessionStore) {
+                    await sessionStore.close();
+                }
+                await mongoose.disconnect();
+                process.exit(0);
+            });
+        };
+        process.once("SIGTERM", shutdown);
+        process.once("SIGINT", shutdown);
+    }).catch(err => {
+        console.error("Application startup failed:", err.message);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = { app, startServer };

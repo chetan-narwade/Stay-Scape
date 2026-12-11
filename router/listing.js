@@ -1,14 +1,11 @@
 const express = require("express");
 const router = express.Router();
-const multer = require("multer");
 
 const listingsController = require("../controllers/listing");
-const { storage } = require("../cloudConfig");
+const { upload } = require("../cloudConfig");
 const wrapAsync = require("../utils/wrapAsync");
 const Listing = require("../models/listing");
-const { isLoggedIn, isOwner , isBookingOwner} =  require("../middleware");
-
-const upload = multer({ storage });
+const { isLoggedIn, isOwner, validateListing } = require("../middleware");
 
 // ════════════════════════════════════════════════════════
 //  STATIC / COLLECTION ROUTES
@@ -32,6 +29,7 @@ router.post(
     "/",
     isLoggedIn,
     upload.single("listing[image]"),
+    validateListing,
     wrapAsync(listingsController.create)
 );
 
@@ -51,6 +49,7 @@ router.put(
     isLoggedIn,
     isOwner,
     upload.single("listing[image]"),
+    validateListing,
     wrapAsync(listingsController.update)
 );
 

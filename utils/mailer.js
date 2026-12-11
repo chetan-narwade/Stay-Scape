@@ -5,7 +5,15 @@ const nodemailer = require('nodemailer');
 //    service:'gmail' uses the system certificate chain which
 //    causes "self-signed certificate" errors in some environments.
 //    Direct SMTP config bypasses that issue.
-const transporter = nodemailer.createTransport({
+function isConfigured() {
+  return Boolean(process.env.GMAIL_USER && process.env.GMAIL_PASS);
+}
+
+function createTransporter() {
+  if (!isConfigured()) {
+    throw new Error('GMAIL_USER and GMAIL_PASS are required to send email');
+  }
+  return nodemailer.createTransport({
   host:   'smtp.gmail.com',
   port:   465,
   secure: true,           // true for port 465 (SSL)
@@ -13,19 +21,10 @@ const transporter = nodemailer.createTransport({
     user: process.env.GMAIL_USER,
     pass: process.env.GMAIL_PASS  // Gmail App Password — not your real password
   },
-  tls: {
-    rejectUnauthorized: false   // ✅ FIX: bypasses self-signed cert error
-  }
-});
+  });
+}
 
-// ── Verify connection on startup ───────────────────────────
-transporter.verify(function(err) {
-  if (err) {
-    console.error('❌  Mailer connection failed:', err.message);
-  } else {
-    console.log('✅  Mailer ready');
-  }
-});
+module.exports.isConfigured = isConfigured;
 
 // ── Send OTP ───────────────────────────────────────────────
 module.exports.sendOTP = async function(email, otp) {
@@ -136,9 +135,11 @@ module.exports.sendOTP = async function(email, otp) {
   };
 
   try {
+    const transporter = createTransporter();
     const info = await transporter.sendMail(mailOptions);
     return info;
   } catch (err) {
+    console.error('OTP email delivery failed:', err.message);
     throw new Error('Failed to send OTP email. Please try again.');
   }
 };

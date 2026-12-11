@@ -42,6 +42,10 @@ const bookingSchema = new mongoose.Schema(
         paymentId: {
             type: String
         },
+        checkoutSessionId: {
+            type: String,
+            index: true
+        },
 
         paidAt: {
             type: Date
@@ -52,5 +56,7 @@ const bookingSchema = new mongoose.Schema(
                            //    required for .sort({ createdAt: -1 }) in booking controller
     }
 );
+
+bookingSchema.index({ listing: 1, isPaid: 1, startDate: 1, endDate: 1 });
 
 module.exports = mongoose.model("Booking", bookingSchema);

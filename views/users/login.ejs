@@ -408,6 +408,12 @@
 
       </form>
 
+      <% if (googleAuthEnabled) { %>
+        <a href="/auth/google" class="lp-btn" style="margin-top:14px;text-decoration:none;justify-content:center;">
+          Continue with Google
+        </a>
+      <% } %>
+
       <p class="lp-footer">
         Don't have an account? <a href="/signup">Create one</a>
       </p>

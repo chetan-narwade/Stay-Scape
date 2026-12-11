@@ -1,6 +1,8 @@
 const axios = require("axios");
 const Listing = require("../models/listing");
 const Booking = require("../models/booking");
+const Review = require("../models/review");
+const { deleteImage } = require("../cloudConfig");
 const wrapAsync = require("../utils/wrapAsync");
 const ExpressError = require("../utils/ExpressError");
 
@@ -8,6 +10,7 @@ const VALID_CATEGORIES = new Set([
     "villa", "flat", "room", "hostel",
     "beachfront", "mountain", "island", "farm"
 ]);
+const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 async function geocode(location, country) {
     const query = [location, country].filter(Boolean).join(", ");
@@ -39,13 +42,16 @@ module.exports.index = wrapAsync(async (req, res) => {
     const { q, location, category, minPrice, maxPrice, minRating } = req.query;
     let filter = {};
 
-    const textTerm = (q && q.trim()) || (location && location.trim()) || "";
+    const rawTerm = (typeof q === "string" && q.trim()) ||
+        (typeof location === "string" && location.trim()) || "";
+    const textTerm = rawTerm.slice(0, 100);
     if (textTerm) {
+        const safeTerm = escapeRegex(textTerm);
         filter.$or = [
-            { title: { $regex: textTerm, $options: "i" } },
-            { description: { $regex: textTerm, $options: "i" } },
-            { location: { $regex: textTerm, $options: "i" } },
-            { country: { $regex: textTerm, $options: "i" } }
+            { title: { $regex: safeTerm, $options: "i" } },
+            { description: { $regex: safeTerm, $options: "i" } },
+            { location: { $regex: safeTerm, $options: "i" } },
+            { country: { $regex: safeTerm, $options: "i" } }
         ];
     }
 
@@ -55,28 +61,33 @@ module.exports.index = wrapAsync(async (req, res) => {
 
     const lo = minPrice !== "" && minPrice != null ? Number(minPrice) : null;
     const hi = maxPrice !== "" && maxPrice != null ? Number(maxPrice) : null;
-    if (lo !== null || hi !== null) {
+    if ((lo !== null && Number.isFinite(lo) && lo >= 0) ||
+        (hi !== null && Number.isFinite(hi) && hi >= 0)) {
         filter.price = {};
-        if (lo !== null && !isNaN(lo)) filter.price.$gte = lo;
-        if (hi !== null && !isNaN(hi)) filter.price.$lte = hi;
+        if (lo !== null && Number.isFinite(lo) && lo >= 0) filter.price.$gte = lo;
+        if (hi !== null && Number.isFinite(hi) && hi >= 0) filter.price.$lte = hi;
     }
 
     const ratingVal = minRating !== "" && minRating != null ? Number(minRating) : null;
-    if (ratingVal !== null && !isNaN(ratingVal)) {
-        filter.avgRating = { $gte: ratingVal };
+    if (ratingVal !== null && Number.isFinite(ratingVal) && ratingVal >= 1 && ratingVal <= 5) {
+        const ratedListings = await Review.aggregate([
+            { $group: { _id: "$listing", averageRating: { $avg: "$rating" } } },
+            { $match: { averageRating: { $gte: ratingVal } } }
+        ]);
+        filter._id = { $in: ratedListings.map(item => item._id) };
     }
 
-    const allListings = await Listing.find(filter);
+    const allListings = await Listing.find(filter).sort({ createdAt: -1 }).limit(60);
 
     // ✅ single res.render — no double-response possible here
     return res.render("listings/index.ejs", {
         allListings,
-        q: q || "",
-        location: location || "",
-        category: category || "",
-        minPrice: minPrice || "",
-        maxPrice: maxPrice || "",
-        minRating: minRating || ""
+        q: textTerm,
+        location: typeof location === "string" ? location : "",
+        category: typeof category === "string" ? category : "",
+        minPrice: typeof minPrice === "string" ? minPrice : "",
+        maxPrice: typeof maxPrice === "string" ? maxPrice : "",
+        minRating: typeof minRating === "string" ? minRating : ""
     });
 });
 
@@ -221,6 +232,8 @@ module.exports.update = wrapAsync(async (req, res) => {
         };
     }
 
+    const oldImageId = listing.image && listing.image.filename;
+
     // ── Update image only if a new file was uploaded ───────────
     if (req.file) {
         listing.image = {
@@ -230,6 +243,13 @@ module.exports.update = wrapAsync(async (req, res) => {
     }
 
     await listing.save();
+    if (req.file && oldImageId) {
+        try {
+            await deleteImage(oldImageId);
+        } catch (error) {
+            console.error("Could not remove replaced Cloudinary image:", error.message);
+        }
+    }
 
     req.flash("success", "Listing updated successfully!");
     return res.redirect(`/listings/${listing._id}`);
@@ -244,6 +264,13 @@ module.exports.delete = wrapAsync(async (req, res) => {
 
     if (!deletedListing) {
         throw new ExpressError("Listing not found", 404);
+    }
+    if (deletedListing.image && deletedListing.image.filename) {
+        try {
+            await deleteImage(deletedListing.image.filename);
+        } catch (error) {
+            console.error("Could not remove deleted listing's Cloudinary image:", error.message);
+        }
     }
 
     req.flash("success", "Listing deleted successfully!");

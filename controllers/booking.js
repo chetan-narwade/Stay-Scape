@@ -1,6 +1,7 @@
 const ExpressError = require("../utils/ExpressError");
 const Booking      = require("../models/booking");
 const Listing      = require("../models/listing");
+const paymentController = require("./payment");
 
 // ─────────────────────────────────────────────────────────
 //  BOOK  —  GET /bookings/:id/book
@@ -15,8 +16,15 @@ module.exports.book = async (req, res) => {
         throw new ExpressError("Listing not found", 404);
     }
 
+    const holdCutoff = new Date(Date.now() - 30 * 60 * 1000);
     const bookings = await Booking
-        .find({ listing: listing._id, isPaid: true })
+        .find({
+            listing: listing._id,
+            $or: [
+                { isPaid: true },
+                { isPaid: false, createdAt: { $gte: holdCutoff } }
+            ]
+        })
         .populate("owner", "username")
         .select("startDate endDate owner");
 
@@ -38,13 +46,9 @@ module.exports.cancelBooking = async (req, res) => {
 
     const booking = req.booking;
 
-    if (!booking) {
-        req.flash("error", "Booking not found.");
-        return res.redirect("/listings");
-    }
-
+    await paymentController.expirePendingCheckout(booking);
     const listingId = booking.listing;
-    await Booking.findByIdAndDelete(req.params.id);
+    await Booking.deleteOne({ _id: booking._id, owner: req.user._id, isPaid: false });
 
     req.flash("success", "Booking cancelled successfully.");
     return res.redirect(`/listings/${listingId}`);

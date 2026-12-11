@@ -5,9 +5,14 @@ const wrapAsync = require("../utils/wrapAsync");
 
 
 
-const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
-});
+let groq;
+function getGroq() {
+    if (!process.env.GROQ_API_KEY) {
+        return null;
+    }
+    if (!groq) groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+    return groq;
+}
 
 module.exports.renderChatbot = wrapAsync(async(req, res) => {
     res.render("listings/chat");
@@ -15,16 +20,19 @@ module.exports.renderChatbot = wrapAsync(async(req, res) => {
 
 
 module.exports.getChatbotReply = wrapAsync(async (req, res) => {
-    try {
+    const { message } = req.body;
+    if (typeof message !== "string" || !message.trim()) {
+        return res.status(400).json({ reply: "Message is required." });
+    }
+    if (message.length > 2000) {
+        return res.status(400).json({ reply: "Please keep messages under 2,000 characters." });
+    }
+    const client = getGroq();
+    if (!client) {
+        return res.status(503).json({ reply: "The chatbot is temporarily unavailable." });
+    }
 
-        const { message } = req.body;
-
-        if (!message) {
-            return res.status(400).json({ reply: "Message is required" });
-        }
-
-        // 🔹 Get your real project data (RAG)
-        const listings = await Listing.find()
+    const listings = await Listing.find()
             .select("title price location category")
             .limit(8)
             .lean();
@@ -49,7 +57,7 @@ If the answer is not in the data, reply exactly:
 Reply in short bullet points.
 `;
 
-        const completion = await groq.chat.completions.create({
+    const completion = await client.chat.completions.create({
             model: "llama-3.1-8b-instant",
             temperature: 0.2,
             messages: [
@@ -62,19 +70,15 @@ Reply in short bullet points.
                 },
                 {
                     role: "user",
-                    content: message
+                    content: message.trim()
                 }
             ]
         });
 
-        const reply =
-            completion.choices[0]?.message?.content ||
-            "Sorry, I could not generate a reply.";
+    const reply = completion.choices[0]?.message?.content ||
+        "Sorry, I could not generate a reply.";
 
-        res.json({ reply });
-
-    } catch (err) {
-        console.error("Chatbot error:", err);
-        res.status(500).json({ reply: "Chatbot server error" });
-    }
+    return res.json({ reply });
 });
+
+module.exports.clearChat = (req, res) => res.sendStatus(204);

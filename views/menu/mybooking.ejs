@@ -643,7 +643,7 @@
                 <% } %>
 
                 <% if (!booking.isPaid) { %>
-                  <form action="/listings/booking/<%= booking._id %>?_method=DELETE"
+                  <form action="/bookings/<%= booking._id %>/cancel?_method=DELETE"
                         method="POST"
                         style="margin:0;display:contents"
                         onsubmit="return confirm('Cancel this booking?')">

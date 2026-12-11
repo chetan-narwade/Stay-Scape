@@ -21,8 +21,11 @@ module.exports.isLoggedIn = (req, res, next) => {
 //  saveRedirectUrl
 // ─────────────────────────────────────────────────────────
 module.exports.saveRedirectUrl = (req, res, next) => {
-    if (req.session.redirectUrl) {
-        res.locals.redirectUrl = req.session.redirectUrl;
+    const redirectUrl = req.session.redirectUrl;
+    if (typeof redirectUrl === "string" &&
+        redirectUrl.startsWith("/") &&
+        !redirectUrl.startsWith("//")) {
+        res.locals.redirectUrl = redirectUrl;
     }
     return next();
 };
@@ -64,9 +67,13 @@ module.exports.isBookingOwner = async (req, res, next) => {
         return res.redirect("/listings");
     }
 
-    if (!booking.owner.equals(req.user._id)) {
+    if (!req.user || !booking.owner.equals(req.user._id)) {
         req.flash("error", "You don't have permission to cancel this booking");
         return res.redirect("/listings");
+    }
+    if (booking.isPaid) {
+        req.flash("error", "Paid bookings cannot be cancelled online.");
+        return res.redirect(`/listings/${booking.listing}`);
     }
 
     req.booking = booking;
@@ -88,6 +95,10 @@ module.exports.isReviewAuthor = async (req, res, next) => {
         req.flash("error", "You don't have permission to delete this review.");
         return res.redirect(`/listings/${req.params.id}`);
     }
+    if (review.listing && review.listing.toString() !== req.params.id) {
+        req.flash("error", "You don't have permission to delete this review.");
+        return res.redirect(`/listings/${req.params.id}`);
+    }
 
     req.review = review;
     return next();
@@ -97,7 +108,7 @@ module.exports.isReviewAuthor = async (req, res, next) => {
 //  validateListing
 // ─────────────────────────────────────────────────────────
 module.exports.validateListing = (req, res, next) => {
-    const { error } = listingSchema.validate(req.body);
+    const { error } = listingSchema.validate(req.body, { abortEarly: false });
     if (error) {
         const msg = error.details.map(el => el.message).join(", ");
         throw new ExpressError(msg, 400);
@@ -109,7 +120,7 @@ module.exports.validateListing = (req, res, next) => {
 //  validateReview
 // ─────────────────────────────────────────────────────────
 module.exports.validateReview = (req, res, next) => {
-    const { error } = reviewSchema.validate(req.body);
+    const { error } = reviewSchema.validate(req.body, { abortEarly: false });
     if (error) {
         const msg = error.details.map(el => el.message).join(", ");
         throw new ExpressError(msg, 400);

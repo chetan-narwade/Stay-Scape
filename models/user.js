@@ -11,6 +11,11 @@ const userSchema = new mongoose.Schema({
         trim:      true,
         lowercase: true
     },
+    googleId: {
+        type: String,
+        sparse: true,
+        unique: true
+    },
     username: {
         type:     String,
         required: true,
@@ -41,7 +46,8 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 userSchema.plugin(passportLocalMongoose, {
-    usernameField: 'email'
+    usernameField: 'email',
+    usernameLowerCase: true
 });
 
 module.exports = mongoose.model('User', userSchema);
